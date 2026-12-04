@@ -1,4 +1,5 @@
 ---
-- ansible.builtin.import_tasks: ./containers.yaml
+- name: Run container tasks
+  ansible.builtin.import_tasks: ./containers.yaml
   tags:
     - containers

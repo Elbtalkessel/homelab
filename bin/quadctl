@@ -32,11 +32,12 @@ import itertools
 import json
 import re
 import sys
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from functools import cached_property
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 # ---------------------------------------------------------------------------
 # Quadlet unit naming
@@ -63,7 +64,12 @@ BUILTIN_NETWORKS = {"host", "none", "bridge", "slirp4netns", "pasta"}
 # ``Requires=foo-volume.service`` still names a quadlet even if that ``.volume``
 # file no longer exists on disk, so a missing volume/network is not silently
 # treated as an out-of-scope external unit.
-QUADLET_UNIT_SUFFIXES = ("-volume.service", "-network.service", "-image.service", "-pod.service")
+QUADLET_UNIT_SUFFIXES = (
+    "-volume.service",
+    "-network.service",
+    "-image.service",
+    "-pod.service",
+)
 
 # Dependency-creating [Unit] directives. Ordering-only directives (After=,
 # Before=, Conflicts=) are deliberately excluded: a missing ordering hint does
@@ -103,7 +109,7 @@ def parse_itemize(line: str) -> tuple[str, str] | None:
 
     if token.startswith("*deleting"):
         return ("deleted", path)
-    if token.startswith(">f"):
+    if token.startswith((">f", "<f")):
         if not path or path.endswith("/"):
             return None
         return ("added" if token[2:] == _NEW_FILE_FLAGS else "changed", path)
@@ -192,7 +198,7 @@ class Quadlet:
         mounts = []
         for m in RE_VOLUME_REF.finditer(self.text):
             ref = m.group("ref")
-            if ref.startswith("./") or ref.startswith("../"):
+            if ref.startswith(("./", "../")):
                 mounts.append((base / ref).as_posix())
         return tuple(mounts)
 
@@ -211,14 +217,12 @@ class QuadletIndex:
         self._by_relpath = {q.relpath: q for q in self._quadlets}
 
     @classmethod
-    def load(cls, root: Path) -> "QuadletIndex":
+    def load(cls, root: Path) -> QuadletIndex:
         root = root.resolve()
         quadlets = []
         for p in sorted(root.rglob("*")):
             if p.is_file() and p.suffix in QUADLET_SUFFIXES:
-                quadlets.append(
-                    Quadlet(path=p, relpath=p.relative_to(root).as_posix())
-                )
+                quadlets.append(Quadlet(path=p, relpath=p.relative_to(root).as_posix()))
         return cls(quadlets)
 
     def by_unit(self, unit: str) -> Quadlet | None:
@@ -231,12 +235,10 @@ class QuadletIndex:
     def all_units(self) -> set[str]:
         return set(self._by_unit)
 
-    def enabled_quadlets(self, enabled_services: set[str]) -> list[Quadlet]:
-        return [
-            q for q in self._quadlets if _is_enabled_quadlet(q, enabled_services)
-        ]
+    def enabled_quadlets(self, enabled_services: frozenset[str]) -> list[Quadlet]:
+        return [q for q in self._quadlets if _is_enabled_quadlet(q, enabled_services)]
 
-    def dependents(self, unit: str, enabled_services: set[str]) -> set[str]:
+    def dependents(self, unit: str, enabled_services: frozenset[str]) -> set[str]:
         """Enabled units that directly depend on ``unit`` (reverse closure)."""
         return {
             q.unit
@@ -244,7 +246,9 @@ class QuadletIndex:
             if unit in q.requires
         }
 
-    def containers_mounting(self, relpath: str, enabled_services: set[str]) -> set[str]:
+    def containers_mounting(
+        self, relpath: str, enabled_services: frozenset[str]
+    ) -> set[str]:
         """Units of enabled containers whose ``Volume=./...`` covers ``relpath``."""
         units: set[str] = set()
         for q in self.enabled_quadlets(enabled_services):
@@ -254,7 +258,7 @@ class QuadletIndex:
         return units
 
 
-def _is_enabled_quadlet(q: Quadlet, enabled_services: set[str]) -> bool:
+def _is_enabled_quadlet(q: Quadlet, enabled_services: frozenset[str]) -> bool:
     # ``public.network`` sits at the library root and is always synced.
     if q.relpath == "public.network":
         return True
@@ -278,7 +282,7 @@ class Plan:
 
 
 def build_plan(
-    index: QuadletIndex, enabled_services: set[str], itemize: Iterable[str]
+    index: QuadletIndex, enabled_services: frozenset[str], itemize: Iterable[str]
 ) -> Plan:
     restart: set[str] = set()
     start: set[str] = set()
@@ -341,7 +345,7 @@ def _stop_order(index: QuadletIndex, units: set[str]) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
-def validate(index: QuadletIndex, enabled_services: set[str]) -> list[str]:
+def validate(index: QuadletIndex, enabled_services: frozenset[str]) -> list[str]:
     """Return violations: enabled units depending on a non-enabled quadlet.
 
     A dependency counts as a quadlet reference when it names a unit present in
@@ -358,9 +362,7 @@ def validate(index: QuadletIndex, enabled_services: set[str]) -> list[str]:
             if dep in enabled_units:
                 continue
             if dep in all_units or dep.endswith(QUADLET_UNIT_SUFFIXES):
-                violations.append(
-                    f"{quadlet.unit} requires {dep} which is not enabled"
-                )
+                violations.append(f"{quadlet.unit} requires {dep} which is not enabled")
     return violations
 
 
@@ -377,16 +379,12 @@ class Request:
     """Resolved input for either subcommand."""
 
     library_root: Path
-    containers: dict[str, Any]
+    containers: frozenset[str]
 
 
-def enabled_services(containers: dict[str, Any]) -> set[str]:
+def enabled_services(containers: list) -> frozenset[str]:
     """Service names that are enabled, i.e. present and not ``enabled: false``."""
-    return {
-        name
-        for name, cfg in containers.items()
-        if cfg is None or not (isinstance(cfg, dict) and cfg.get("enabled") is False)
-    }
+    return frozenset(containers)
 
 
 def request_from_json(data: dict[str, Any]) -> Request:
@@ -395,8 +393,8 @@ def request_from_json(data: dict[str, Any]) -> Request:
         containers = data["containers"]
     except KeyError as exc:
         raise ValueError(f"missing JSON key: {exc.args[0]}") from exc
-    if not isinstance(containers, dict):
-        raise ValueError("'containers' must be a mapping")
+    if not isinstance(containers, list):
+        raise TypeError("'containers' must be a list")
     return Request(library_root=root, containers=containers)
 
 
@@ -409,8 +407,8 @@ def request_from_flags(containers_dir: Path, defaults_file: Path) -> Request:
         ) from exc
 
     data = yaml.safe_load(defaults_file.read_text())
-    if not isinstance(data, dict) or not isinstance(data.get("containers"), dict):
-        raise ValueError(f"no 'containers' mapping in {defaults_file}")
+    if not isinstance(data, dict) or not isinstance(data.get("containers"), list):
+        raise TypeError(f"no 'containers' list in {defaults_file}")
     return Request(library_root=containers_dir, containers=data["containers"])
 
 
@@ -471,7 +469,9 @@ def main(argv: list[str] | None = None) -> int:
         metavar="ITEMIZE",
         help="itemize file, or '-' for stdin (default: -)",
     )
-    val_parser = sub.add_parser("validate", help="check the enabled set for dangling deps")
+    val_parser = sub.add_parser(
+        "validate", help="check the enabled set for dangling deps"
+    )
     val_parser.add_argument(
         "stdin",
         nargs="?",
@@ -487,7 +487,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if flag_mode:
             containers_dir = Path(
-                args.containers if args.containers is not None else DEFAULT_CONTAINERS_DIR
+                args.containers
+                if args.containers is not None
+                else DEFAULT_CONTAINERS_DIR
             )
             defaults_file = Path(
                 args.defaults if args.defaults is not None else DEFAULT_DEFAULTS_FILE
@@ -506,10 +508,9 @@ def main(argv: list[str] | None = None) -> int:
             )
     except (json.JSONDecodeError, ValueError, OSError) as exc:
         parser.error(str(exc))
-        return 2
 
     index = QuadletIndex.load(request.library_root)
-    services = enabled_services(request.containers)
+    services = request.containers
 
     if args.command == "plan":
         plan = build_plan(index, services, itemize.splitlines())

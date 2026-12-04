@@ -28,6 +28,30 @@
   changed_when: false
   check_mode: false # must run and return a real path
 
+- name: Validate containers
+  ansible.builtin.command:
+    argv:
+      - "quadctl"
+      - "validate"
+      - "-"
+    stdin: >-
+      {{
+        {
+            'library_root': role_path ~ '/templates/containers',
+            'containers': containers,
+        } | to_json
+      }}
+  register: quadlet_violations
+  delegate_to: localhost
+  check_mode: false
+  changed_when: false
+  failed_when: false
+
+- name: Report validation violations
+  ansible.builtin.fail:
+    msg: "{{ quadlet_violations.stderr }}"
+  when: quadlet_violations.rc != 0
+
 - name: Stage and push quadlet tree
   block:
     - name: Render quadlet tree
@@ -95,8 +119,7 @@
           - "--checksum"
           - "--itemize-changes"
       register: quadlet_push_result
-      changed_when: >-
-        quadlet_push_result.stdout_lines | select('match', '(^>f|\*deleting)') | list | length > 0
+      notify: Reload user systemd
 
     - name: Push containers config
       ansible.builtin.template:
@@ -111,3 +134,53 @@
         state: absent
       delegate_to: localhost
       changed_when: false
+
+- name: Sync systemd user services
+  block:
+    - name: Systemd execution plan
+      ansible.builtin.command:
+        argv:
+          - "quadctl"
+          - "plan"
+          - "-"
+        stdin: >-
+          {{
+            {
+                'library_root': role_path ~ '/templates/containers',
+                'containers': containers,
+                'itemize': quadlet_push_result["stdout_lines"]
+            } | to_json
+          }}
+      register: quadlet_execution_plan_raw
+      delegate_to: localhost
+      check_mode: false
+      changed_when: false
+
+    - name: Parse systemd execution plan
+      ansible.builtin.set_fact:
+        quadlet_execution_plan: "{{ quadlet_execution_plan_raw.stdout | from_json }}"
+
+    - name: Debug plan result
+      ansible.builtin.debug:
+        var: quadlet_execution_plan
+
+    - name: Start systemd user services
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: started
+        scope: user
+      loop: "{{ quadlet_execution_plan.start }}"
+
+    - name: Restart systemd user services
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: restarted
+        scope: user
+      loop: "{{ quadlet_execution_plan.restart }}"
+
+    - name: Stop systemd user services
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: stopped
+        scope: user
+      loop: "{{ quadlet_execution_plan.remove }}"

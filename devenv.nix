@@ -5,16 +5,19 @@
 
   packages = with pkgs; [
     butane
-    ansible
-    ansible-lint
-    # quadctl (bin/) is a Python CLI; PyYAML is used to read the defaults file
-    # in flag mode (the JSON mode is stdlib-only).
-    (python3.withPackages (ps: [ ps.pyyaml ]))
   ];
 
   enterShell = ''
     export PATH="$DEVENV_ROOT/bin:$PATH"
   '';
+
+  languages = {
+    python = {
+      enable = true;
+      uv.enable = true;
+      venv.enable = true;
+    };
+  };
 
   git-hooks.hooks = {
     check-butane = {

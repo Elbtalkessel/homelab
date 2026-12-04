@@ -1,0 +1,3 @@
+---
+- name: Reload user systemd
+  ansible.builtin.command: systemctl --user daemon-reload
