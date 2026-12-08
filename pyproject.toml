@@ -1,13 +1,29 @@
 [project]
 name = "homelab"
 version = "0.1.0"
-description = "Ansible controlled quadlet deployment"
+description = "Add your description here"
 readme = "README.md"
 authors = [
     { name = "risus", email = "rtfsc@pm.me" }
 ]
 requires-python = ">=3.14"
 dependencies = [
-    "ansible>=15.0.0",
+    "ansible>=15.1.0",
     "ansible-lint>=26.11.1",
+]
+
+[project.scripts]
+homelab = "homelab:main"
+quadctl = "quadctl:cli"
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.6",
+    "ty>=1.2.0",
 ]

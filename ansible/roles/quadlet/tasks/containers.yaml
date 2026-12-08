@@ -32,8 +32,8 @@
   ansible.builtin.command:
     argv:
       - "quadctl"
+      - "-s"
       - "validate"
-      - "-"
     stdin: >-
       {{
         {
@@ -141,8 +141,8 @@
       ansible.builtin.command:
         argv:
           - "quadctl"
+          - "-s"
           - "plan"
-          - "-"
         stdin: >-
           {{
             {

@@ -17,9 +17,9 @@ Most of the logic lives in `ansible/roles/`; supporting tooling (CoreOS ignition
 | `ansible/roles/tailscale/`  | Tailscale integration                                                  |
 | `ansible/roles/wakeup/`     | Wake-on-LAN for another host                                           |
 | `ansible/roles/networking/` | Currently unused                                                       |
-| `gitea/`                    | Gitea-specific remote host configuration                               |
 | `ansible/scripts/render.py` | Bulk local template rendering                                          |
 | `butane/`                   | CoreOS ignition provisioning (mostly abandoned, see [Butane](#butane)) |
+| `src`                       | Python packages for extending Ansible functionality                    |
 
 ## Playbooks
 
@@ -70,10 +70,10 @@ If the `sablier` service is deployed on the host, you can use it to suspend idle
 Include the shared Jinja macro and register the middleware on the router:
 
 ```jinja
-{% raw %}{%- from '_sablier.yaml.j2' import sablier_middleware -%}
+[%- from '_sablier.yaml.j2' import sablier_middleware -%]
 http:
   middlewares:
-{{ sablier_middleware("immich") | indent(4, true) }}
+[[ sablier_middleware("immich") | indent(4, true) ]]
   services:
     immich:
       loadBalancer:
@@ -84,7 +84,7 @@ http:
       rule: "Host(`photos.x.home.arpa`)"
       service: immich
       middlewares:
-        - immich-sablier@file{% endraw %}
+        - immich-sablier@file
 ```
 
 > **Note:** square brackets `[[ ]]` are used instead of curly braces `{{ }}` so the templates don't conflict with Traefik's Go templating.
@@ -104,3 +104,7 @@ This prevents accidentally removing a service from the deploy list in `defaults/
 Largely abandoned. There is an example at `butane/default.yaml` and `bin/igniter`, which sets up a server,
 renders the Butane file into an ignition file, and serves its content.
 During installation, run `bin/auto-ignite` in a second window with the CoreOS machine's IP as the only argument, and the installation will start.
+
+## Development
+
+Quality gates (type check, lint, format check, tests) run as pre-commit hooks inside `devenv shell`; the commands are defined in `devenv.nix`.
